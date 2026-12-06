@@ -236,3 +236,6 @@ monitoring:
   data_drift_threshold: 0.2
 api:
   rate_limit_predict: 60
+mlflow:
+  experiment_name: "FraudOps-model-version"
+  tracking_uri: "mlruns"
