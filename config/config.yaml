@@ -207,7 +207,7 @@ inference:
 artifacts:
   model_dir: models/artifacts
   shap_global_plot_path: dashboard/shap_global_importance.png
-  lgbm_v1_path: models\artifacts\lgbm_v1.pkl
+  lgbm_v1_path: models/artifacts/lgbm_v1.pkl
   iso_v1_path: models/artifacts/iso_v1.pkl
   shap_global_v2_path: dashboard/shap_global_v2.png
   lgbm_v2_path: models/artifacts/lgbm_v2.pkl
