@@ -36,12 +36,11 @@ with open(CONFIG_PATH, "r") as f:
     config = yaml.safe_load(f)
 
 ARTIFACTS_DIR = PROJECT_ROOT / config["artifacts"]["model_dir"]
-SHAP_PLOT_PATH = PROJECT_ROOT / config["artifacts"]["shap_global_plot_path"]
 GLOBAL_SHAP_SAMPLE = config["shap"]["global_shap_sample"]
 
 
-def compute_global_shap(model, x_sample: pd.DataFrame) -> None:
-    # Computed once and displayed in dashboard
+def compute_global_shap(model, x_sample: pd.DataFrame, shap_plot_path: Path) -> None:
+    # Computed once per version and displayed in dashboard
 
     logger.info(f"Computing Global SHAP : {len(x_sample):,} Rows")
 
@@ -54,7 +53,7 @@ def compute_global_shap(model, x_sample: pd.DataFrame) -> None:
 
     logger.info("Global SHAP values computed")
 
-    SHAP_PLOT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    shap_plot_path.parent.mkdir(parents=True, exist_ok=True)
 
     shap.summary_plot(
         shap_values,
@@ -67,10 +66,10 @@ def compute_global_shap(model, x_sample: pd.DataFrame) -> None:
     plt.title("Global SHAP Feature Importance", fontsize = 18)
     plt.gcf().set_size_inches(12, 10)
     plt.tight_layout()
-    plt.savefig(SHAP_PLOT_PATH, dpi=120, bbox_inches="tight")
+    plt.savefig(shap_plot_path, dpi=120, bbox_inches="tight")
     plt.close()
 
-    logger.info(f"Saved : {SHAP_PLOT_PATH}")
+    logger.info(f"Saved : {shap_plot_path}")
 
 
 def explain_transaction(model, transaction: pd.DataFrame) -> dict:
@@ -94,40 +93,54 @@ def main():
 
     FEATURES_PATH = PROJECT_ROOT / config["data"]["features_path"]
     RANDOM_SEED = config["random_state"]
-
-    V1_TRAIN_START = config["splits"]["v1_train_start"]
-    V1_TRAIN_END = config["splits"]["v1_train_end"]
-
     FEATURE_COLS = config["feature_cols"]
+    VERSION_SPECS = config["model"]["versions"]
 
-    logger.info("Loading model ...")
-    model = joblib.load(ARTIFACTS_DIR / "lgbm_v1.pkl")
+    TEST_START = config["splits"]["v2_test_start"]
+    TEST_END = config["splits"]["v2_test_end"]
 
     logger.info(f"Loading features : {FEATURES_PATH}")
     
     df = pd.read_parquet(FEATURES_PATH)
     year = df["timestamp"].dt.year
 
-    v1_train = df[(year >= V1_TRAIN_START) & (year <= V1_TRAIN_END)]
-    x_train = v1_train[FEATURE_COLS]
+    for version, spec in VERSION_SPECS.items():
 
-    # Stratified SHAP sample
-    fraud_idx = x_train.index[v1_train["is_fraud"] == 1]
-    non_fraud_idx = x_train.index[v1_train["is_fraud"] == 0]
+        artifact_key = spec["artifact_key"]
+        shap_key = spec["shap_key"]
 
-    fraud_count = min(len(fraud_idx), GLOBAL_SHAP_SAMPLE // 2)
-    non_fraud_count = GLOBAL_SHAP_SAMPLE - fraud_count
+        model_path = ARTIFACTS_DIR / Path(config["artifacts"][artifact_key]).name
+        shap_path = PROJECT_ROOT / config["artifacts"][shap_key]
 
-    sample_idx = np.concatenate([
-        np.random.RandomState(RANDOM_SEED).choice(fraud_idx, fraud_count, replace=False),
-        np.random.RandomState(RANDOM_SEED).choice(non_fraud_idx, non_fraud_count, replace=False)
-    ])
+        if not model_path.exists():
+            logger.warning(f"{version} model not found at {model_path}")
+            continue
 
-    x_sample = x_train.loc[sample_idx]
-    logger.info(f"SHAP Sample : {len(x_sample):,} Rows "
-                f"({fraud_count:,} Frauds | {non_fraud_count:,} Non-Frauds)")
-    
-    compute_global_shap(model, x_sample)
+        logger.info(f"Loading {version} model : {model_path}")
+        model = joblib.load(model_path)
+
+        version_train = df[(year >= TEST_START) & (year <= TEST_END)]
+        x_train = version_train[FEATURE_COLS]
+
+        # Stratified SHAP sample
+        fraud_idx = x_train.index[version_train["is_fraud"] == 1]
+        non_fraud_idx = x_train.index[version_train["is_fraud"] == 0]
+
+        fraud_count = min(len(fraud_idx), GLOBAL_SHAP_SAMPLE // 2)
+        non_fraud_count = GLOBAL_SHAP_SAMPLE - fraud_count
+
+        sample_idx = np.concatenate([
+            np.random.RandomState(RANDOM_SEED).choice(fraud_idx, fraud_count, replace=False),
+            np.random.RandomState(RANDOM_SEED).choice(non_fraud_idx, non_fraud_count, replace=False)
+        ])
+
+        x_sample = x_train.loc[sample_idx]
+        logger.info(
+            f"SHAP Sample : {len(x_sample):,} Rows "
+            f"({fraud_count:,} Frauds | {non_fraud_count:,} Non-Frauds)"
+        )
+        
+        compute_global_shap(model, x_sample, shap_path)
 
 if __name__ == "__main__":
     main()

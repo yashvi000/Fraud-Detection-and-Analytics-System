@@ -2,12 +2,10 @@ import pytest
 import pandas as pd
 import numpy as np
 import sys
+import os
 import yaml
 from pathlib import Path
 from unittest.mock import MagicMock, patch
-
-from fastapi.testclient import TestClient
-from api.main import app
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -16,6 +14,12 @@ CONFIG_PATH = PROJECT_PATH / "config" / "config.yaml"
 
 with open(CONFIG_PATH, "r") as f:
     config = yaml.safe_load(f)
+
+_TEST_API_KEY = "test-api-key"
+os.environ["API_KEY"] = _TEST_API_KEY
+
+from fastapi.testclient import TestClient
+from api.main import app
 
 
 @pytest.fixture
@@ -74,14 +78,26 @@ def mock_app():
     mock_model = MagicMock()
     mock_model.predict_proba.return_value = np.array([[0.95, 0.05]])
 
-    app.state.model = mock_model
+    active_version = config["model"]["active_version"]
+    versions = config["model"]["versions"]
+
+    models = {}
+    for v, spec in versions.items():
+        models[v] = {
+            "model": mock_model,
+            "threshold": config["model"][spec["threshold_key"]],
+            "risk_thresholds": config["risk"].get(spec["risk_key"], {})
+        }
+
+    app.state.active_version = active_version
+    app.state.models = models
     app.state.mcc_freq = {}
     app.state.cold_start = {}
     app.state.config = config
     app.state.threshold = config["model"]["threshold"]
     app.state.feature_cols = config["feature_cols"]
 
-    return TestClient(app)
+    return TestClient(app, headers={"X-API-Key": _TEST_API_KEY})
 
 
 @pytest.fixture
@@ -92,14 +108,26 @@ def integration_app():
     mock_model = MagicMock()
     mock_model.predict_proba.return_value = np.array([[0.03, 0.97]])
 
-    app.state.model = mock_model
+    active_version = config["model"]["active_version"]
+    versions = config["model"]["versions"]
+
+    models = {}
+    for v, spec in versions.items():
+        models[v] = {
+            "model": mock_model,
+            "threshold": config["model"][spec["threshold_key"]],
+            "risk_thresholds": config["risk"].get(spec["risk_key"], {})
+        }
+
+    app.state.active_version = active_version
+    app.state.models = models
     app.state.mcc_freq = {}
     app.state.cold_start = {}
     app.state.config = config
     app.state.threshold = config["model"]["threshold"]
     app.state.feature_cols = config["feature_cols"]
 
-    return TestClient(app)
+    return TestClient(app, headers={"X-API-Key": _TEST_API_KEY})
 
 
 @pytest.fixture

@@ -1,6 +1,6 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from datetime import datetime
-from typing import Optional
+from typing import Optional, Literal
 from enum import Enum
 
 class RiskTier(str, Enum):
@@ -14,17 +14,17 @@ class TransactionInput(BaseModel):
     # Input schema for POST /predict
     # Raw transaction fields
 
-    transaction_id : str
-    user_id : int
-    card : int
+    transaction_id : str = Field(..., min_length=1, max_length=100)
+    user_id : int = Field(..., ge=0, le=1999, description="IBM dataset users range from 0 to 1999")
+    card : int = Field(..., ge=0, le=8, description="Each user has upto 9 cards numbered from 0 to 8")
     timestamp : datetime
-    amount : float
-    use_chip : str
-    merchant_name : int
-    merchant_city : str
-    merchant_state : str
-    mcc : int
-    errors : Optional[str] = "None"
+    amount : float = Field(..., ge=-50000.0, le=1000000.0, description="Negative for refund transactions")
+    use_chip : Literal["swipe", "chip", "online"]
+    merchant_name : int = Field(..., ge=0, description="Numeric merchant identifier from IBM dataset")
+    merchant_city : str = Field(..., min_length=1, max_length=100)
+    merchant_state : str = Field(..., min_length=1, max_length=100)
+    mcc : int = Field(..., ge=1000, le=9999, description="4-digit merchant category code")
+    errors : Optional[str] = Field(default="None", max_length=200)
 
 
 class PredictionOutput(BaseModel):
@@ -78,3 +78,46 @@ class MetricsOutput(BaseModel):
     avg_latency_ms : float
     risk_tiers : dict
     alert_over_time : list[dict]
+
+
+class PromoteRequest(BaseModel):
+    # Request schema for POST /monitoring/promote
+
+    version : str = Field(..., min_length=1, max_length=10, pattern=r"^v\d+$", description="Must match version pattern v1, v2, etc")
+    triggered_by : str = Field(..., min_length=1, max_length=100)
+
+
+class RollbackRequest(BaseModel):
+    # Request schema for POST /monitoring/rollback
+
+    triggered_by : str = Field(..., min_length=1, max_length=100)
+
+
+class VersionStatusResponse(BaseModel):
+    # Response for GET /monitoring/status
+
+    active_version : str
+    previous_version : Optional[str]
+    available_versions : list[str]
+
+
+class PromoteResponse(BaseModel):
+    # Response for POST /monitoring/promote and /rollback
+
+    success : bool
+    active_version : str
+    previous_version : Optional[str]
+    message : str
+
+
+class DriftResponse(BaseModel):
+    # Response for GET /monitoring/drift
+
+    drift_detected : bool
+    drift_share : Optional[float]
+    n_drifted : Optional[int]
+    n_features : Optional[int]
+    drifted_features : Optional[list[str]]
+    reference_period : Optional[str]
+    current_period : Optional[str]
+    detected_at : Optional[str]

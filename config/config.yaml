@@ -94,6 +94,67 @@ feature_cols:
 - distinct_cards_used_1440min
 model:
   active_version: v1
+  versions:
+    v1:
+      artifact_key: lgbm_v1_path
+      threshold_key: threshold
+      risk_key: thresholds
+      algorithm: LightGBM
+      train_start: "1991"
+      train_end: "2010"
+      val_start: "2011"
+      val_end: "2012"
+      test_start: "2013"
+      test_end: "2014"
+      shap_key: shap_global_plot_path
+    v2:
+      artifact_key: lgbm_v2_path
+      threshold_key: v2_threshold
+      risk_key: v2_thresholds
+      algorithm: LightGBM
+      train_start: "1991"
+      train_end: "2017"
+      val_start: "2018"
+      val_end: "2018"
+      test_start: "2019"
+      test_end: "2020"
+      shap_key: shap_global_v2_path
+    v3:
+      artifact_key: catb_v3_path
+      threshold_key: v3_threshold
+      risk_key: v3_thresholds
+      algorithm: CatBoost
+      train_start: "1991"
+      train_end: "2017"
+      val_start: "2018"
+      val_end: "2018"
+      test_start: "2019"
+      test_end: "2020"
+      shap_key: shap_global_v3_path
+    v4:
+      artifact_key: lgbm_v4_path
+      threshold_key: v4_threshold
+      risk_key: v4_thresholds
+      algorithm: LightGBM
+      train_start: "2015"
+      train_end: "2017"
+      val_start: "2018"
+      val_end: "2018"
+      test_start: "2019"
+      test_end: "2020"
+      shap_key: shap_global_v4_path
+    v5:
+      artifact_key: lgbm_v5_path
+      threshold_key: v5_threshold
+      risk_key: v5_thresholds
+      algorithm: LightGBM
+      train_start: "2015"
+      train_end: "2017"
+      val_start: "2018"
+      val_end: "2018"
+      test_start: "2019"
+      test_end: "2020"
+      shap_key: shap_global_v5_path
   smote:
     sampling_strategy: 0.01
     kind: borderline-1
@@ -212,10 +273,13 @@ artifacts:
   shap_global_v2_path: dashboard/shap_global_v2.png
   lgbm_v2_path: models/artifacts/lgbm_v2.pkl
   iso_v2_path: models/artifacts/iso_v2.pkl
+  shap_global_v3_path: dashboard/shap_global_v3.png
   catb_v3_path: models/artifacts/catb_v3.pkl
   iso_v3_path: models/artifacts/iso_v3.pkl
+  shap_global_v4_path: dashboard/shap_global_v4.png
   lgbm_v4_path: models/artifacts/lgbm_v4.pkl
   iso_v4_path: models/artifacts/iso_v4.pkl
+  shap_global_v5_path: dashboard/shap_global_v5.png
   lgbm_v5_path: models/artifacts/lgbm_v5.pkl
   iso_v5_path: models/artifacts/iso_v5.pkl
 shap:

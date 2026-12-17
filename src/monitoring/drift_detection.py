@@ -305,7 +305,11 @@ def run_drift_detection(
         reference_period=reference_period,
         current_period=current_period,
         n_reference_rows=len(ref_df),
-        n_current_rows=len(curr_df)
+        n_current_rows=len(curr_df),
+        drift_share= summary["drift_share"],
+        n_drifted= summary["n_drifted"],
+        n_features= summary["n_features"],
+        drifted_features= summary["drifted_features"]
     )
 
     if summary["n_drifted"] > 0:

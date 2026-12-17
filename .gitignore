@@ -14,3 +14,4 @@ data/processed/*.parquet
 data/raw/*.csv
 checkpoint.parquet
 notebooks/catboost_info
+.vscode

@@ -246,3 +246,52 @@ def log_audit_event(
             }
         )
         conn.commit()
+
+
+def get_audit_logs(limit: int = 50) -> list[dict]:
+    # Fetches event logs for monitoring page
+
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("""
+                SELECT id, event_type, details, created_at
+                FROM audit_logs
+                WHERE event_type IN (
+                    'model_promoted', 
+                    'model_rolled_back',
+                    'model_switch_failed',
+                    'drift_detected',
+                    'drift_report_generated'
+                )
+                ORDER BY created_at DESC
+                LIMIT :limit
+            """),
+            {"limit": limit}
+        ).fetchall()
+
+    return [dict(row._mapping) for row in rows]
+
+
+def get_predictions_by_version() -> list[dict]:
+    # Returns predictions by version
+
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("""
+                SELECT
+                    REPLACE(model_version, 'v1.0.0', 'v1') AS model_version,
+                    COUNT(*) AS total_predictions,
+                    SUM(CASE WHEN is_alert THEN 1 ELSE 0 END) AS total_alerts,
+                    ROUND(
+                        SUM(CASE WHEN is_alert THEN 1 ELSE 0 END)::NUMERIC
+                        / NULLIF(COUNT(*), 0) * 100, 4
+                    ) AS alert_rate,
+                    ROUND(AVG(fraud_probability)::NUMERIC, 6) AS avg_fraud_prob,
+                    ROUND(AVG(NULLIF(inference_latency, 0))::NUMERIC, 2) AS avg_latency_ms
+                FROM predictions
+                GROUP BY REPLACE(model_version, 'v1.0.0', 'v1')
+                ORDER BY REPLACE(model_version, 'v1.0.0', 'v1')
+            """)
+        ).fetchall()
+
+    return [dict(row._mapping) for row in rows]

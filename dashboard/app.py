@@ -1,4 +1,5 @@
 import streamlit as st
+import streamlit.components.v1 as comp
 import altair as alt
 import requests
 import pandas as pd
@@ -6,6 +7,8 @@ import yaml
 import os
 import sys
 import uuid
+import json
+import time
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -40,27 +43,140 @@ LATENCY_TARGET_MS = config["monitoring"]["latency_target_ms"]
 ALGORITHM = config["model"]["lgbm"]["algorithm"]
 ERROR_OPTIONS = config["dashboard"]["error_options"]
 
+METRICS_DIR = PROJECT_ROOT / config["artifacts"].get("model_dir", "models/artifacts")
+VERSION_SPECS = config["model"]["versions"]
+
 # Loading from .env
-MODEL_VERSION = os.getenv("MODEL_VERSION", "v1")
 API_HOST = os.getenv("API_HOST", "localhost")
 API_PORT = os.getenv("API_PORT", "8000")
 API_URL = f"http://{API_HOST}:{API_PORT}"
+USER_PASSWORD = os.getenv("USER_PASSWORD", "")
+API_KEY = os.getenv("API_KEY", "")
+
+HEADERS = {"X-API-Key": API_KEY}
 
 
 # Getting API responses
+@st.cache_data(ttl=60)
 def fetch_metrics() -> dict:
     try:
-        response = requests.get(f"{API_URL}/metrics", timeout=30)
+        response = requests.get(f"{API_URL}/metrics", headers=HEADERS, timeout=5)
         return response.json()
     except Exception:
         return {}
     
+@st.cache_data(ttl=60)
 def fetch_alerts(limit: int = 50) -> list:
     try:
-        response = requests.get(f"{API_URL}/alerts?limit={limit}", timeout=5)
+        response = requests.get(f"{API_URL}/alerts?limit={limit}", headers=HEADERS, timeout=5)
         return response.json().get("alerts", [])
     except Exception:
         return []
+
+
+# GET /monitoring/status : fetches active version, previous version & available versions
+@st.cache_data(ttl=60)
+def fetch_monitoring_status() -> dict:
+
+    try:
+        response = requests.get(f"{API_URL}/monitoring/status", headers=HEADERS, timeout=5)
+        return response.json()
+    except Exception:
+        return {}
+
+
+# GET /monitoring/drift : fetches latest drift report summary
+@st.cache_data(ttl=60)
+def fetch_monitoring_drift() -> dict:
+
+    try:
+        response = requests.get(f"{API_URL}/monitoring/drift", headers=HEADERS, timeout=5)
+        return response.json()
+    except Exception:
+        return {}
+
+
+# GET /monitoring/audit-logs : consists of 5 event types
+@st.cache_data(ttl=60)
+def fetch_audit_logs(limit : int = 50) -> list:
+
+    try:
+        response = requests.get(f"{API_URL}/monitoring/audit-logs?limit={limit}", headers=HEADERS, timeout=5)
+        return response.json() if isinstance(response.json(), list) else []
+    except Exception:
+        return []
+
+
+# GET /monitoring/predictions-by-version : version-wise prediction stats
+@st.cache_data(ttl=60)
+def fetch_predictions_by_version() -> list:
+
+    try:
+        response = requests.get(f"{API_URL}/monitoring/predictions-by-version", headers=HEADERS, timeout=5)
+        return response.json() if isinstance(response.json(), list) else []
+    except Exception:
+        return []
+
+
+# Loads metrics JSON from disk for the version
+@st.cache_data(ttl=300)
+def load_version_metrics(version : str) -> dict:
+
+    path = METRICS_DIR / f"{version}_metrics.json"
+    if not path.exists():
+        return {}
+    with open(path, "r") as f:
+        return json.load(f)
+
+
+# Finds challenger version fron JSON
+@st.cache_data(ttl=300)
+def find_challenger_version() -> str | None:
+    
+    for v in VERSION_SPECS:
+        m = load_version_metrics(v)
+        if m.get("status") == "challenger":
+            return v
+    return None
+
+
+# Specifies the metric block to be used for given version
+def metrics_block(version: str, data: dict) -> tuple[dict, str]:
+
+    if "post_chip_metrics" in data and data["post_chip_metrics"]:
+        return data["post_chip_metrics"], "post_chip_metrics"
+    return data.get("metrics", {}), "metrics"
+
+
+# Specifying SHAP plot path
+def shap_path(version: str) -> Path:
+
+    spec = VERSION_SPECS.get(version, {})
+    key = spec.get("shap_key")
+
+    if key:
+        path = config["artifacts"].get(key)
+        if path:
+            return PROJECT_ROOT / path
+    return None
+
+
+# Version-wise metadata
+def version_metadata(version: str) -> dict:
+
+    spec = VERSION_SPECS.get(version, VERSION_SPECS["v1"])
+    threshold_key = spec.get("threshold_key", "threshold")
+
+    return {
+        "algorithm" : spec.get("algorithm", ALGORITHM),
+        "train_start" : spec.get("train_start", V1_TRAIN_START),
+        "train_end" : spec.get("train_end", V1_TRAIN_END),
+        "val_start" : spec.get("val_start", V1_VAL_START),
+        "val_end" : spec.get("val_end", V1_VAL_END),
+        "test_start" : spec.get("test_start", V1_TEST_START),
+        "test_end" : spec.get("test_end", V1_TEST_END),
+        "threshold" : config["model"].get(threshold_key, THRESHOLD)
+    }
 
 
 # Loading states and cities from PostgreSQL
@@ -69,10 +185,11 @@ def load_unique_states() -> list:
     
     with engine.connect() as conn:
         rows = conn.execute(text("""
-            SELECT DISTINCT merchant_state
+            SELECT merchant_state, COUNT(*) AS txn_count
             FROM transactions
             WHERE merchant_state != 'ONLINE'
-            ORDER BY merchant_state ASC
+            GROUP BY merchant_state
+            ORDER BY txn_count DESC
         """)).fetchall()
 
     return [row[0] for row in rows]
@@ -82,10 +199,15 @@ def load_cities_by_states() -> dict:
     
     with engine.connect() as conn:
         rows = conn.execute(text("""
-            SELECT DISTINCT merchant_state, merchant_city
-            FROM transactions
-            WHERE merchant_state != 'ONLINE' AND merchant_city != 'ONLINE'
-            ORDER BY merchant_state, merchant_city ASC
+            WITH city_freq AS (
+                SELECT merchant_state, merchant_city, COUNT(*) AS txn_count
+                FROM transactions
+                WHERE merchant_state != 'ONLINE' AND merchant_city != 'ONLINE'
+                GROUP BY merchant_state, merchant_city
+            )
+            SELECT merchant_state, merchant_city
+            FROM city_freq
+            ORDER BY merchant_state, txn_count DESC
         """)).fetchall()
     
     state_cities = {}
@@ -95,25 +217,44 @@ def load_cities_by_states() -> dict:
 
         if state not in state_cities:
             state_cities[state] = []
-        state_cities[state].append(city)
+        if len(state_cities[state]) < 10:     # Taking only top 10 cities per state
+            state_cities[state].append(city)
 
     return state_cities
+
+
+# Loads unique MCC, sorted by frequency
+@st.cache_data(ttl=3600)
+def load_mcc_codes() -> list:
     
+    with engine.connect() as conn:
+        rows = conn.execute(text("""
+            SELECT mcc, COUNT(*) AS txn_count
+            FROM transactions
+            GROUP BY mcc
+            ORDER BY txn_count DESC
+        """)).fetchall()
+
+    return [int(row[0]) for row in rows]
+
 
 # Page config
 st.set_page_config(
-    page_title= "Fraud Detection Dashboard",
+    page_title= "Fraud Detection, Analysis & Monitoring Dashboard",
     layout= "wide"
 )
 
+_status_on_load = fetch_monitoring_status()
+_active_version = _status_on_load.get("active_version", None)
+
 # Sidebar
-st.sidebar.title("Fraud Detection")
-st.sidebar.caption(f"{MODEL_VERSION} Model | {V1_TRAIN_START}-{V1_TEST_END}")
+st.sidebar.title("FraudOps")
+st.sidebar.caption(f"{_active_version.upper() if _active_version else "No Version"} Active | 1991-2020")
 st.sidebar.divider()
 
 page = st.sidebar.radio(
     "Navigate",
-    ["Overview", "Live Alerts", "Model Insights", "Score Transactions"],
+    ["Overview", "Live Alerts", "Model Insights", "Score Transactions", "Monitoring", "Promotion Controls"],
     index=0
 )
 st.sidebar.divider()
@@ -131,17 +272,14 @@ if auto_refresh:
     )
 
 
-# Loading data
-metrics = fetch_metrics()
-alerts = fetch_alerts(limit=50)
-
-
 # Page 1- Overview
 
 if page == "Overview":
-    st.title("Fraud Detection Overview")
-    st.caption(f"Real-time fraud analytics from {MODEL_VERSION} model predictions")
+    st.title("FraudOps Overview")
+    st.caption(f"Real-time fraud analytics | Active model : {_active_version.upper() if _active_version else "None"}")
     st.divider()
+
+    metrics = fetch_metrics()
 
     if not metrics:
         st.error("Cannot connect to API. Make sure FastAPI is running.")
@@ -323,19 +461,23 @@ elif page == "Model Insights":
     st.title("Model Insights")
     st.divider()
 
+    metrics = fetch_metrics()
+    _version_meta = version_metadata(_active_version)
+    _shap_path = shap_path(_active_version)
+
     # Model Information
     st.subheader("Model Information")
 
     col1, col2, col3 = st.columns(3)
-    col1.metric("Algorithm", ALGORITHM)
-    col2.metric("Decision Threshold", f"{THRESHOLD}")
+    col1.metric("Algorithm", _version_meta["algorithm"])
+    col2.metric("Decision Threshold", f"{_version_meta['threshold']}")
     col3.metric("Features", f"{len(config['feature_cols'])}")
 
     col4, col5, col6, col7 = st.columns(4)
-    col4.metric("Training Period", f"{V1_TRAIN_START} - {V1_TRAIN_END}")
-    col5.metric("Validation Period", f"{V1_VAL_START} - {V1_VAL_END}")
-    col6.metric("Testing Period", f"{V1_TEST_START} - {V1_TEST_END}")
-    col7.metric("Model Version", MODEL_VERSION)
+    col4.metric("Training Period", f"{_version_meta['train_start']} - {_version_meta['train_end']}")
+    col5.metric("Validation Period", f"{_version_meta['val_start']} - {_version_meta['val_end']}")
+    col6.metric("Testing Period", f"{_version_meta['test_start']} - {_version_meta['test_end']}")
+    col7.metric("Model Version", _active_version.upper())
 
     st.divider()
 
@@ -344,15 +486,15 @@ elif page == "Model Insights":
     st.subheader("SHAP Global Feature Importance")
     st.caption("Computed on stratified training sample")
 
-    if SHAP_PLOT_PATH.exists():
+    if _shap_path and _shap_path.exists():
         st.image(
-            str(SHAP_PLOT_PATH),
+            str(_shap_path),
             caption="Mean |SHAP| value across training sample",
             use_container_width=True
         )
     
     else:
-        st.warning(f"SHAP plot not found at {SHAP_PLOT_PATH}")
+        st.warning(f"SHAP plot for {_active_version.upper()} not found")
     st.divider()
 
 
@@ -388,7 +530,9 @@ elif page == "Score Transactions":
     # Loading states and cities
     STATES = load_unique_states()
     state_cities = load_cities_by_states()
+    MCC_CODES = load_mcc_codes()
 
+    valid_cities = []
     pre_col1, pre_col2, pre_col3 = st.columns(3)
 
     with pre_col1:
@@ -441,15 +585,6 @@ elif page == "Score Transactions":
             )
 
             valid_cities = state_cities.get(merchant_state, [])
-
-            if valid_cities:
-                display_cities = valid_cities[:20]
-                more = len(valid_cities) - 20
-                city_hint = ", ".join(display_cities)
-
-                if more > 0:
-                    city_hint += f" ... (+{more} more)"
-                st.info(f"Cities in {merchant_state} : {city_hint}")
             
 
     with st.form("predict_form"):
@@ -479,17 +614,17 @@ elif page == "Score Transactions":
 
 
         with col2:
+            mcc = st.selectbox(
+                "MCC (Merchant Category Code)",
+                options=MCC_CODES if MCC_CODES else [5912],
+                index=0,
+                help= "4-digit code indentifying merchant category"
+            )
+
             merchant_name = st.number_input(
                 "Merchant ID",
                 value= 9999999999,
                 help= "Numeric merchant identifier from IBM dataset"
-            )
-
-            mcc = st.number_input(
-                "MCC (Merchant Category Code)",
-                min_value=0, value=5912,
-                step=1,
-                help= "4-digit code indentifying merchant category"
             )
 
             if use_chip == "online":
@@ -504,10 +639,11 @@ elif page == "Score Transactions":
             
             else:
 
-                merchant_city = st.text_input(
+                merchant_city = st.selectbox(
                     "Merchant City",
-                    value=valid_cities[0] if valid_cities else "",
-                    help="Type a city from the reference above"
+                    options=valid_cities if valid_cities else [""],
+                    index=0,
+                    help="Top 10 cities by transaction volume for the selected state"
                 )
             
             selected_errors = st.selectbox(
@@ -541,7 +677,8 @@ elif page == "Score Transactions":
             try:
                 response = requests.post(
                     f"{API_URL}/predict",
-                    json=payload,
+                    json=payload, 
+                    headers=HEADERS,
                     timeout=10
                 )
 
@@ -596,8 +733,447 @@ elif page == "Score Transactions":
             except requests.exceptions.RequestException as e:
                 st.error(f"Cannot connect to API : {e}")
 
+
+# Page 5- Monitoring
+
+elif page == "Monitoring":
+    st.title("Model Monitoring")
+    st.caption("Model drift report and challenger comparison ")
+    st.divider()
+
+    # Version Status
+    status = fetch_monitoring_status()
+
+    if not status:
+        st.error("Cannot reach API monitoring endpoint.")
+        st.stop()
+
+    active_version = status.get("active_version", "unknown")
+    previous_version = status.get("previous_version")
+    available = status.get("available_versions", [])
+
+    st.subheader("Version Status")
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Active Version", active_version.upper())
+    col2.metric("Previous Version", previous_version.upper() if previous_version else "-")
+    col3.metric("Loaded Versions", ", ".join(v.upper() for v in available))
+    st.divider()
+
+
+    # Drift Summary
+    st.subheader("Data Drift")
+
+    drift = fetch_monitoring_drift()
+    drift_col1, drift_col2 = st.columns([3, 1])
+
+    with drift_col1:
+        if drift:
+            drift_detected = drift.get("drift_detected", False)
+            drift_share = drift.get("drift_share")
+            n_drifted = drift.get("n_drifted")
+            n_features = drift.get("n_features")
+            drifted_features = drift.get("drifted_features", [])
+            ref_period = drift.get("reference_period", "-")
+            curr_period = drift.get("current_period", "-")
+            detected_at = drift.get("detected_at", "-")
+
+            d1, d2, d3 = st.columns(3)
+            d1.metric("Drift Detected", "YES" if drift_detected else "NO")
+
+            d2.metric(
+                "Drift Share",
+                f"{drift_share:.4f}" if drift_share is not None else "-"
+            )
+
+            d3.metric(
+                "Drifted Features",
+                f"{n_drifted} / {n_features}" if n_drifted is not None else "-"
+            )
+
+            st.caption(
+                f"Reference : {ref_period} | "
+                f"Current : {curr_period} | "
+                f"Detected at : {detected_at}"
+            )
+
+            if drifted_features:
+                st.markdown("**Drifted Features**")
+                st.write(", ".join(drifted_features))
+        
+        else:
+            st.info("Drift summary unavailable | API unreachable")
+
+
+    with drift_col2:
+        st.markdown("**Run Drift Check**")
+        st.caption("Triggers Evidently AI drift detection in background")
+
+        if st.button("Run Drift Check", use_container_width=True):
+            with st.spinner("Submitting drift check ..."):
+                try:
+                    resp = requests.post(
+                        f"{API_URL}/monitoring/drift/run", 
+                        headers=HEADERS,
+                        timeout=10
+                    )
+
+                    if resp.status_code == 202:
+                        st.success("Drift check running in background")
+                        fetch_monitoring_drift.clear()
+                        fetch_audit_logs.clear()
+
+                    else:
+                        st.error(f"API error {resp.status_code} : {resp.text}")
+
+                except Exception as e:
+                    st.error(f"API error : {e}")
+
+    st.divider()
+
+
+    # HTML Drift Report
+    st.subheader("Drift Report")
+
+    if DRIFT_REPORT_PATH.exists():
+        with open(DRIFT_REPORT_PATH, "r", encoding="utf-8") as f:
+            drift_html = f.read()
+        comp.html(drift_html, height=600, scrolling=True)
+
+    else:
+        st.info(f"Drift report not found")
+
+    st.divider()
+
+
+    # Active vs Challenger Comparison
+    st.subheader(f"{active_version.upper()} (Active) vs Challenger : Post-Chip Test Set")
+
+    challenger_version = find_challenger_version()
+    active_data = load_version_metrics(active_version)
+    active_m, active_block = metrics_block(active_version, active_data)
+
+    if challenger_version:
+        challenger_data = load_version_metrics(challenger_version)
+        challenger_m, challenger_block = metrics_block(challenger_version, challenger_data)
+        challenger_label = f"{challenger_version.upper()} (Challenger)"
+
+    else:
+        challenger_m = {}
+        challenger_label = "No Challenger"
+
+    if active_m:
+        active_meta = version_metadata(active_version)
+        active_threshold = active_meta["threshold"]
+
+        challenger_threshold = (
+            version_metadata(challenger_version)["threshold"]
+            if challenger_version else "-"
+        )
+
+        metric_keys = [
+            ("pr_auc", "PR-AUC"),
+            ("roc_auc", "ROC-AUC"),
+            ("recall", "Recall"),
+            ("fpr", "FPR"),
+            ("fraud_caught", "Fraud Caught"),
+            ("false_alarm", "False Alarms"),
+            ("fn_loss_usd", "FN Loss (USD)"),
+            ("fp_loss_usd", "FP Loss (USD)"),
+            ("total_loss_usd", "Total Loss (USD)")
+        ]
+
+        rows = []
+        for key, label in metric_keys:
+            rows.append({
+                "Metric" : label,
+                f"{active_version.upper()} (Active)" : active_m.get(key, "-"),
+                challenger_label : challenger_m.get(key, "-") if challenger_m else "-"
+            })
+
+        rows.append({
+            "Metric" : "Threshold",
+            f"{active_version.upper()} (Active)" : active_threshold,
+            challenger_label : challenger_threshold
+        })
+
+        df_comparison = pd.DataFrame(rows).set_index("Metric")
+        st.dataframe(df_comparison, use_container_width=True)
+
+        # Savings with challenger
+        if challenger_m:
+            active_loss = active_m.get("total_loss_usd", 0) or 0
+            challenger_loss = challenger_m.get("total_loss_usd", 0) or 0
+
+            if active_loss and challenger_loss:
+                savings = active_loss - challenger_loss
+
+                if savings > 0:
+                    st.success(
+                        f"{challenger_label} saves **${savings:,.2f}** vs "
+                        f"{active_version.upper()} on total loss if promoted"
+                    )
+                else:
+                    st.warning(
+                        f"{challenger_label} total loss is **${abs(savings):,.2f}** "
+                        f"worse than {active_version.upper()}"
+                    )
+
+    else:
+        st.info("Active version metrics not found")
+    st.divider()
+
+
+# Page 6- Promotion Controls
+
+elif page == "Promotion Controls":
+    st.title("Promotion Controls")
+    st.caption("Human-in-the-loop model promotion or rollback")
+    st.divider()
+
+    # Session state for Auth
+    if "user_authenticated" not in st.session_state:
+        st.session_state.user_authenticated = False
+    if "user_username" not in st.session_state:
+        st.session_state.user_username = ""
+    if "user_failed_attempts" not in st.session_state:
+        st.session_state.user_failed_attempts = 0
+    if "user_lockout_until" not in st.session_state:
+        st.session_state.user_lockout_until = 0.0   # timestamp of lockout expiry
+
+    if not st.session_state.user_authenticated:
+        st.subheader("Authorized Access Only")
+        st.caption("This page is restricted. Enter your credentials to continue")
+
+        now = time.time()
+        locked = st.session_state.user_lockout_until > now
+
+        if locked:
+            remaining = int(st.session_state.user_lockout_until - now)
+            st.error(f"Too many failed attempts. Try again in {remaining} seconds.")
+            st.stop()
+
+        with st.form("user_login_form"):
+            login_name = st.text_input(
+                "Your Name",
+                placeholder="Enter your name",
+                help="This will be recorded in the audit logs",
+                key="login_name_input"
+            )
+
+            login_pwd = st.text_input(
+                "Management Password",
+                type="password",
+                key="login_pwd_input"
+            )
+
+            login_button = st.form_submit_button(
+                "Authenticate",
+                use_container_width=True
+            )
+
+        if login_button:
+            if not login_name.strip():
+                st.warning("Name cannot be empty.")
+
+            elif login_pwd == USER_PASSWORD and USER_PASSWORD != "":    # correct password
+                st.session_state.user_authenticated = True
+                st.session_state.user_username = login_name.strip()
+                st.session_state.user_failed_attempts = 0
+                st.session_state.user_lockout_until = 0.0
+                st.rerun()
+
+            else:   # wrong password
+                st.session_state.user_failed_attempts += 1
+                remaining_attempts = 5 - st.session_state.user_failed_attempts
+
+                if st.session_state.user_failed_attempts >= 5:
+                    st.session_state.user_lockout_until = time.time() + 300
+                    st.session_state.user_failed_attempts = 0
+                    st.error("Too many failed attempts. Try again after 5 minutes.")
+
+                else:
+                    st.error(f"Invalid password. {remaining_attempts} attempt(s) remaining.")
+        st.stop()
+
+    triggered_by = st.session_state.user_username
+    auth_col1, auth_col2 = st.columns([3, 1])
+
+    with auth_col1:
+        st.success(f"Authenticated as **{triggered_by}**")
+    
+    with auth_col2:
+        if st.button("Logout", use_container_width=True):
+            st.session_state.user_authenticated = False
+            st.session_state.user_username = ""
+
+            for _key in ["login_name_input", "login_pwd_input"]:
+                if _key in st.session_state:
+                    del st.session_state[_key]
+            st.rerun()
+
+    st.divider()
+
+
+    # Promote or Rollback
+    st.subheader("Promote or Rollback")
+    st.caption("All actions are taken with human approval and logged to the audit trail")
+
+    # Version Status
+    status = fetch_monitoring_status()
+
+    if not status:
+        st.error("Cannot reach API monitoring endpoint.")
+        st.stop()
+
+    active_version = status.get("active_version", "unknown")
+    previous_version = status.get("previous_version")
+    available = status.get("available_versions", [])
+
+    pro_col1, pro_col2 = st.columns(2)
+
+    with pro_col1:
+        st.markdown("**Promote a Version**")
+        promote_options = [v for v in available if v != active_version]
+        
+        promote_version = st.selectbox(
+            "Select a version to promote",
+            options=promote_options if promote_options else ["-"],
+            disabled=not promote_options,
+            key="promote_select"
+        )
+
+        promote_ready = (
+            promote_options
+            and promote_version != "-"
+            and triggered_by.strip() != ""
+        )
+
+        if st.button(
+            f"Promote {promote_version.upper() if promote_version != '-' else ''}",
+            disabled=not promote_ready,
+            use_container_width=True,
+            key="promote_button"
+        ):
+            with st.spinner(f"Promoting {promote_version} ..."):
+                try:
+                    resp = requests.post(
+                        f"{API_URL}/monitoring/promote",
+                        json={
+                            "version" : promote_version,
+                            "triggered_by" : triggered_by.strip()
+                        },
+                        headers=HEADERS,
+                        timeout=10
+                    )
+
+                    if resp.status_code == 200:
+                        st.success(
+                            f"{promote_version.upper()} promoted successfully "
+                            f"by {triggered_by.strip()}"
+                        )
+
+                        fetch_monitoring_status.clear()
+                        fetch_audit_logs.clear()
+                        st.rerun()
+
+                    else:
+                        st.error(f"Promotion failed | {resp.status_code} : {resp.text}")
+
+                except Exception as e:
+                    st.error(f"API error : {e}")
+
+    with pro_col2:
+        st.markdown("**Rollback to Previous Active Version**")
+
+        rollback_ready = (
+            previous_version is not None
+            and triggered_by.strip() != ""
+        )
+
+        if st.button(
+            f"Rollback to: {previous_version.upper() if previous_version else 'N/A'}",
+            disabled=not rollback_ready,
+            use_container_width=True,
+            key="rollback_button"
+        ):
+            with st.spinner(f"Rolling back to {previous_version} ..."):
+                try:
+                    resp = requests.post(
+                        f"{API_URL}/monitoring/rollback",
+                        json={
+                            "triggered_by" : triggered_by.strip()
+                        }, 
+                        headers=HEADERS,
+                        timeout=10
+                    )
+
+                    if resp.status_code == 200:
+                        st.success(
+                            f"Rolled back to {previous_version.upper()} "
+                            f"by {triggered_by.strip()}"
+                        )
+
+                        fetch_monitoring_status.clear()
+                        fetch_audit_logs.clear()
+                        st.rerun()
+
+                    else:
+                        st.error(f"Rollback failed | {resp.status_code} : {resp.text}")
+
+                except Exception as e:
+                    st.error(f"API error : {e}")
+
+        if not previous_version:
+            st.caption("No previous version to roll back to")
+    
+    st.divider()
+
+
+    # Predictions by version
+    st.subheader("Predictions by Version")
+    pred_by_version = fetch_predictions_by_version()
+
+    if pred_by_version:
+        df_pred = pd.DataFrame(pred_by_version)
+
+        if "avg_fraud_prob" in df_pred.columns:
+            df_pred["avg_fraud_prob"] = pd.to_numeric(df_pred["avg_fraud_prob"], errors="coerce").round(6)
+        if "alert_rate" in df_pred.columns:
+            df_pred["alert_rate"] = pd.to_numeric(df_pred["alert_rate"], errors="coerce").round(4)
+        if "avg_latency_ms" in df_pred.columns:
+            df_pred["avg_latency_ms"] = pd.to_numeric(df_pred["avg_latency_ms"], errors="coerce").round(3)
+
+        st.dataframe(df_pred, use_container_width=True)
+                
+    else:
+        st.info("No prediction data by version yet")
+    st.divider()
+
+
+    # Audit Logs
+    st.subheader("Audit Logs")
+    st.caption(
+        "model_promoted | model_rolled_back | model_switch_failed | "
+        "drift_detected | drift_report_generated"
+    )
+
+    audit_limit = st.slider(
+        "Number of audit entries to display",
+        min_value=10, max_value=200, value=50, step=10,
+        key="audit_limit_slider"
+    )
+
+    audit_logs = fetch_audit_logs(limit=audit_limit)
+
+    if audit_logs:
+        df_audit = pd.DataFrame(audit_logs)
+        st.dataframe(df_audit, use_container_width=True, height=400)
+        st.caption(f"Showing {len(df_audit)} most recent audit entries")
+    else:
+        st.info("No audit log entries found")
+
+
 # Auto-Refresh
 if auto_refresh:
-    import time
     time.sleep(REFRESH_SECONDS)
     st.rerun()

@@ -11,16 +11,18 @@ THRESHOLDS = config["risk"]["thresholds"]
 SEVERITY_WEIGHTS = config["risk"]["severity_weights"]
 
 
-def compute_risk_tier(fraud_probability: float) -> str:
+def compute_risk_tier(fraud_probability: float, risk_thresholds: dict = None) -> str:
     # A risk tier is assigned on the basis of fraud probability
 
-    if fraud_probability < THRESHOLDS["low"]:
+    thresholds = risk_thresholds if risk_thresholds is not None else THRESHOLDS
+    
+    if fraud_probability < thresholds["low"]:
         return "minimal"
-    elif fraud_probability < THRESHOLDS["medium"]:
+    elif fraud_probability < thresholds["medium"]:
         return "low"
-    elif fraud_probability < THRESHOLDS["high"]:
+    elif fraud_probability < thresholds["high"]:
         return "medium"
-    elif fraud_probability < THRESHOLDS["critical"]:
+    elif fraud_probability < thresholds["critical"]:
         return "high"
     else:
         return "critical"

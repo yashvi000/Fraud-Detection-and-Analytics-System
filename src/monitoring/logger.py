@@ -62,7 +62,11 @@ def log_drift_report_generated(
     reference_period: str,
     current_period: str,
     n_reference_rows: int,
-    n_current_rows: int
+    n_current_rows: int,
+    drift_share: float = None,
+    n_drifted: int = None,
+    n_features: int = None,
+    drifted_features: list = None
 ) -> None:
     # For logging HTML drift report written to disc
     # Drift report detects or does not detect drift
@@ -75,6 +79,10 @@ def log_drift_report_generated(
             "current_period" : current_period,
             "n_reference_rows" : n_reference_rows,
             "n_current_rows": n_current_rows,
+            "drift_share": drift_share,
+            "n_drifted": n_drifted,
+            "n_features": n_features,
+            "drifted_features": drifted_features,
             "generated_at": datetime.now(timezone.utc).strftime("%d-%m-%Y %H:%M:%S UTC")
         }
     )

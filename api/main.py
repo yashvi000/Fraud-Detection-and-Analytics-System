@@ -5,9 +5,11 @@ import joblib
 from pathlib import Path
 from dotenv import load_dotenv
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Depends
+from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
-from api.routes import predict, alerts, metrics
+from api.routes import predict, alerts, metrics, monitoring
+from api.dependencies import verify_api_key
 
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
@@ -38,8 +40,21 @@ with open(CONFIG_PATH, "r") as f:
     config = yaml.safe_load(f)
 
 ARTIFACTS_PATH = PROJECT_ROOT / config["artifacts"]["model_dir"]
+ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "https://localhost:8501").split(",")
 
 limiter = Limiter(key_func=get_remote_address)
+
+def _load_artifact(path : Path, label : str):
+    # Loads pkl files; skips and returns None if it is missing
+
+    if not path.exists():
+        logger.warning(f"Artifact not found - skipping | {path.name} | label : {label}")
+        return None
+    
+    artifact = joblib.load(path)
+    logger.info(f"Loaded | {path.name} | label : {label}")
+    return artifact
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -47,15 +62,45 @@ async def lifespan(app: FastAPI):
 
     logger.info("Loading model artifacts ...")
 
-    app.state.model = joblib.load(ARTIFACTS_PATH / "lgbm_v1.pkl")
     app.state.mcc_freq = joblib.load(ARTIFACTS_PATH / "mcc_encoding.pkl")
     app.state.cold_start = joblib.load(ARTIFACTS_PATH / "cold_start_fill_values.pkl")
-
     app.state.config = config
-    app.state.threshold = config["model"]["threshold"]
     app.state.feature_cols = config["feature_cols"]
 
-    logger.info("Model Artifacts loaded")
+    # Config-driven version registry
+    model_version = config["model"]["versions"]
+    app.state.models = {}
+
+    for version, spec in model_version.items():
+        artifact_path = PROJECT_ROOT / config["artifacts"][spec["artifact_key"]]
+        model = _load_artifact(artifact_path, version)
+
+        if model is None:
+            continue   # versions with missing pkl are not added
+
+        app.state.models[version] = {
+            "model" : model,
+            "threshold" : config["model"][spec["threshold_key"]],
+            "artifact_path" : str(artifact_path),
+            "risk_thresholds" : config["risk"][spec["risk_key"]]
+        }
+
+    active = config["model"]["active_version"]
+
+    if active not in app.state.models:
+        raise RuntimeError(
+            f"Active version '{active}' artifact is missing, cannot start API without it | "
+            f"Loaded versions : {list(app.state.models.keys())}"
+        )
+
+    app.state.active_version = active
+    app.state.previous_version = None
+
+    app.state.model = app.state.models[active]["model"]
+    app.state.threshold = app.state.models[active]["threshold"]
+
+    logger.info(f"Models loaded : {list(app.state.models.keys())}")
+    logger.info(f"Active Version : {app.state.active_version}")
     logger.info(f"Threshold : {app.state.threshold}")
     logger.info(f"Feature Columns : {len(app.state.feature_cols)}")
 
@@ -71,12 +116,21 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "X-API-Key"]
+)
+
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-app.include_router(predict.router)
-app.include_router(alerts.router)
-app.include_router(metrics.router)
+app.include_router(predict.router, dependencies=[Depends(verify_api_key)])
+app.include_router(alerts.router, dependencies=[Depends(verify_api_key)])
+app.include_router(metrics.router, dependencies=[Depends(verify_api_key)])
+app.include_router(monitoring.router, dependencies=[Depends(verify_api_key)])
 
 
 @app.get("/health")

@@ -1,5 +1,3 @@
-version: "3.8"
-
 services: 
   
   postgres:
@@ -33,9 +31,11 @@ services:
     environment:
       DB_HOST: postgres
       API_HOST: fraud_api
+      API_KEY: $(API_KEY)
     volumes:
       - ./data:/app/data
       - ./models:/app/models
+      - mlruns:/app/mlruns
     ports:
       - "8000:8000"
     depends_on:
@@ -66,3 +66,4 @@ services:
   
 volumes:
   pgdata:
+  mlruns:

@@ -1,3 +1,5 @@
+# Rerunning this file overwrites JSON metric files
+
 import json
 import logging
 from pathlib import Path
@@ -75,8 +77,6 @@ METRICS_REGISTRY = {
         "val_rows" : 1_721_605,
         "test_rows" : 2_060_423,
         "fraud_rows" : 25_179,
-        "status" : "not_promoted",
-        "decision_reason" : "Pre-chip data dilutes post-chip signal; Recall Floor not met"
     },
 
     "v3": {
@@ -103,8 +103,6 @@ METRICS_REGISTRY = {
         "val_rows" : 1_721_605,
         "test_rows" : 2_060_423,
         "fraud_rows" : 25_179,
-        "status" : "challenger",
-        "decision_reason" : "FPR 5.3 pct operationally unacceptable; best post-chip recall"
     },
 
     "v4": {
@@ -132,8 +130,6 @@ METRICS_REGISTRY = {
         "val_rows" : 1_721_605,
         "test_rows" : 2_060_423,
         "fraud_rows" : 7_115,
-        "status" : "not_promoted",
-        "decision_reason" : "Score compression; 99th percentile 0.024; insufficient fraud signal"
     },
 
     "v5": {
@@ -164,8 +160,6 @@ METRICS_REGISTRY = {
         "fraud_rows_real" : 7_115,
         "fraud_rows_synthetic" : 44_150,
         "fraud_rows_total" : 51_265,
-        "status" : "not_promoted",
-        "decision_reason" : "SMOTE worsened score compression; 99th percentile 0.017"
     },
 }
 

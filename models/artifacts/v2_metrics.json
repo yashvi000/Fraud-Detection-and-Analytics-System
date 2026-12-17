@@ -1,0 +1,27 @@
+{
+  "metrics": {
+    "pr_auc": 0.05293,
+    "roc_auc": 0.91335,
+    "f1": 0.08386,
+    "recall": 0.39387,
+    "precision": 0.04692,
+    "fpr": 0.00811,
+    "recall_at_0.1_fpr": 0.14183,
+    "recall_at_1_fpr": 0.43028,
+    "precision_top_1k": 0.161,
+    "precision_top_5k": 0.089,
+    "precision_top_10k": 0.0641,
+    "fraud_caught": 822,
+    "fraud_total": 2087,
+    "false_alarm": 16696,
+    "fn_loss_usd": 87147.96,
+    "fp_loss_usd": 33392.0,
+    "total_loss_usd": 120539.96
+  },
+  "train_rows": 20604650,
+  "val_rows": 1721605,
+  "test_rows": 2060423,
+  "fraud_rows": 25179,
+  "status": "challenger",
+  "decision_reason": "Beats V1 post-chip loss by $14,915.26 | recall 0.39387 beats V1 recall : True | fpr 0.00811 beats V1 fpr : False"
+}

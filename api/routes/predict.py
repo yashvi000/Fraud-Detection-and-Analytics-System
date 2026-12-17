@@ -37,9 +37,6 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
-
-MODEL_VERSION = os.getenv("MODEL_VERSION")
-
 limiter = Limiter(key_func=get_remote_address)
 
 # Loading path and config
@@ -306,22 +303,25 @@ def predict_transaction(transaction: TransactionInput, request: Request):
     try:
         features = build_features(transaction, request)
 
+        active_version = request.app.state.active_version
+        active_state = request.app.state.models[active_version]
+
         fraud_prob = float(
-            request.app.state.model.predict_proba(features)[:, 1][0]
+            active_state["model"].predict_proba(features)[:, 1][0]
         )
 
-        risk_tier = compute_risk_tier(fraud_prob)
+        risk_tier = compute_risk_tier(fraud_prob, active_state["risk_thresholds"])
         exposure = compute_expected_exposure(
             fraud_prob, 
             transaction.amount,
             risk_tier)
-        is_alert = fraud_prob >= request.app.state.threshold
+        is_alert = fraud_prob >= active_state["threshold"]
 
         # for risk_tier = "high" or "critical" : Computing SHAP
         shap_explainability = None
         if risk_tier in (RiskTier.high, RiskTier.critical):
             try:
-                shap_explainability = explain_transaction(request.app.state.model, features)
+                shap_explainability = explain_transaction(active_state["model"], features)
             except Exception as e:
                 logger.warning(f"SHAP failed for {transaction.transaction_id} : {e}")
         
@@ -352,7 +352,7 @@ def predict_transaction(transaction: TransactionInput, request: Request):
 
         insert_prediction({
             "transaction_id" : transaction.transaction_id,
-            "model_version" : MODEL_VERSION,
+            "model_version" : active_version,
             "fraud_probability" : round(fraud_prob, 6),
             "risk_tier" : risk_tier,
             "expected_exposure" : exposure,
