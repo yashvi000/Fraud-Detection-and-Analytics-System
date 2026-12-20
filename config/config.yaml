@@ -100,60 +100,60 @@ model:
       threshold_key: threshold
       risk_key: thresholds
       algorithm: LightGBM
-      train_start: "1991"
-      train_end: "2010"
-      val_start: "2011"
-      val_end: "2012"
-      test_start: "2013"
-      test_end: "2014"
+      train_start: '1991'
+      train_end: '2010'
+      val_start: '2011'
+      val_end: '2012'
+      test_start: '2013'
+      test_end: '2014'
       shap_key: shap_global_plot_path
     v2:
       artifact_key: lgbm_v2_path
       threshold_key: v2_threshold
       risk_key: v2_thresholds
       algorithm: LightGBM
-      train_start: "1991"
-      train_end: "2017"
-      val_start: "2018"
-      val_end: "2018"
-      test_start: "2019"
-      test_end: "2020"
+      train_start: '1991'
+      train_end: '2017'
+      val_start: '2018'
+      val_end: '2018'
+      test_start: '2019'
+      test_end: '2020'
       shap_key: shap_global_v2_path
     v3:
       artifact_key: catb_v3_path
       threshold_key: v3_threshold
       risk_key: v3_thresholds
       algorithm: CatBoost
-      train_start: "1991"
-      train_end: "2017"
-      val_start: "2018"
-      val_end: "2018"
-      test_start: "2019"
-      test_end: "2020"
+      train_start: '1991'
+      train_end: '2017'
+      val_start: '2018'
+      val_end: '2018'
+      test_start: '2019'
+      test_end: '2020'
       shap_key: shap_global_v3_path
     v4:
       artifact_key: lgbm_v4_path
       threshold_key: v4_threshold
       risk_key: v4_thresholds
       algorithm: LightGBM
-      train_start: "2015"
-      train_end: "2017"
-      val_start: "2018"
-      val_end: "2018"
-      test_start: "2019"
-      test_end: "2020"
+      train_start: '2015'
+      train_end: '2017'
+      val_start: '2018'
+      val_end: '2018'
+      test_start: '2019'
+      test_end: '2020'
       shap_key: shap_global_v4_path
     v5:
       artifact_key: lgbm_v5_path
       threshold_key: v5_threshold
       risk_key: v5_thresholds
       algorithm: LightGBM
-      train_start: "2015"
-      train_end: "2017"
-      val_start: "2018"
-      val_end: "2018"
-      test_start: "2019"
-      test_end: "2020"
+      train_start: '2015'
+      train_end: '2017'
+      val_start: '2018'
+      val_end: '2018'
+      test_start: '2019'
+      test_end: '2020'
       shap_key: shap_global_v5_path
   smote:
     sampling_strategy: 0.01
@@ -286,6 +286,7 @@ shap:
   global_shap_sample: 5000
 dashboard:
   refresh_seconds: 30
+  session_expiry_min: 30
   error_options:
   - None
   - Bad CVV
@@ -301,5 +302,5 @@ monitoring:
 api:
   rate_limit_predict: 60
 mlflow:
-  experiment_name: "FraudOps-model-version"
-  tracking_uri: "mlruns"
+  experiment_name: FraudOps-model-version
+  tracking_uri: mlruns

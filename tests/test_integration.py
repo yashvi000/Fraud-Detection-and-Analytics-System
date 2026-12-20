@@ -160,6 +160,96 @@ class TestFullPipeline:
                 assert field in stored, f"Missing in scored_transactions : {field}"
 
     
+    def test_promote_then_predict_uses_promoted_version(self, integration_app, critical_transaction):
+        # After promoting to v2, POST /predict model_version should be v2
+
+        from api.main import app as _app
+
+        with patch("api.routes.monitoring.log_model_promoted"):
+            integration_app.post(
+                "/monitoring/promote",
+                json={"version": "v2", "triggered_by": "int_test_user"}
+            )
+
+        with patch("api.routes.predict.build_features") as mock_build, \
+            patch("api.routes.predict.insert_prediction") as mock_insert, \
+            patch("api.routes.predict.insert_scored_transaction"):
+
+            mock_build.return_value = mock_build_features()
+            response = integration_app.post("/predict", json=critical_transaction)
+            assert response.status_code == 200
+
+            stored = mock_insert.call_args[0][0]
+            assert stored["model_version"] == "v2"
+            assert _app.state.active_version == "v2"
+
+
+    def test_rollback_then_predict_uses_previous_version(self, integration_app, critical_transaction):
+        # After rollback to v1, POST /predict model_version should be v1
+
+        from api.main import app as _app
+
+        with patch("api.routes.monitoring.log_model_promoted"):
+            integration_app.post(
+                "/monitoring/promote",
+                json={"version": "v2", "triggered_by": "int_test_user"}
+            )
+
+        with patch("api.routes.monitoring.log_model_rolled_back"):
+            integration_app.post(
+                "/monitoring/rollback",
+                json={"triggered_by": "int_test_user"}
+            )
+
+        with patch("api.routes.predict.build_features") as mock_build, \
+            patch("api.routes.predict.insert_prediction") as mock_insert, \
+            patch("api.routes.predict.insert_scored_transaction"):
+
+            mock_build.return_value = mock_build_features()
+            response = integration_app.post("/predict", json=critical_transaction)
+            assert response.status_code == 200
+
+            stored = mock_insert.call_args[0][0]
+            assert stored["model_version"] == "v1"
+            assert _app.state.active_version == "v1"
+
+
+    def test_critical_predict_writes_prediction_and_triggers_audit_on_promote(self, integration_app, critical_transaction):
+        # Predict after promote calls both insert_prediction and log_model_promoted
+
+        with patch("api.routes.monitoring.log_model_promoted") as mock_audit:
+            integration_app.post(
+                "/monitoring/promote",
+                json={"version": "v2", "triggered_by": "int_test_user"}
+            )
+            assert mock_audit.called
+
+        with patch("api.routes.predict.build_features") as mock_build, \
+            patch("api.routes.predict.insert_prediction") as mock_insert, \
+            patch("api.routes.predict.insert_scored_transaction"):
+
+            mock_build.return_value = mock_build_features()
+            response = integration_app.post("/predict", json=critical_transaction)
+            
+            assert response.status_code == 200
+            assert mock_insert.called
+
+ 
+    def test_stored_prediction_model_version_matches_app_state(self, integration_app, critical_transaction):
+
+        from api.main import app as _app
+
+        with patch("api.routes.predict.build_features") as mock_build, \
+            patch("api.routes.predict.insert_prediction") as mock_insert, \
+            patch("api.routes.predict.insert_scored_transaction"):
+
+            mock_build.return_value = mock_build_features()
+            integration_app.post("/predict", json=critical_transaction)
+
+            stored = mock_insert.call_args[0][0]
+            assert stored["model_version"] == _app.state.active_version
+
+    
 class TestRegressionConsistency:
 
     def test_same_input_always_gives_same_output(self, integration_app, critical_transaction):
@@ -234,3 +324,119 @@ class TestRegressionConsistency:
             data = integration_app.post("/predict", json=sample_txn).json()
             
             assert data["transaction_id"] == sample_txn["transaction_id"]
+
+
+    def test_predict_response_field_is_same_after_promote(self, integration_app, critical_transaction):
+
+        with patch("api.routes.monitoring.log_model_promoted"):
+            integration_app.post(
+                "/monitoring/promote",
+                json={"version": "v2", "triggered_by": "int_test_user"}
+            )
+
+        with patch("api.routes.predict.build_features") as mock_build, \
+            patch("api.routes.predict.insert_prediction"), \
+            patch("api.routes.predict.insert_scored_transaction"):
+
+            mock_build.return_value = mock_build_features()
+            data = integration_app.post("/predict", json=critical_transaction).json()
+
+            required_fields = [
+                "transaction_id", "fraud_probability", "is_alert", "risk_tier", 
+                "expected_exposure", "inference_latency", "model_version"
+            ]
+
+            for f in required_fields:
+                assert f in data, f"Field dropped from predict response after promote : {f}"
+
+
+    def test_predict_response_field_is_same_after_rollback(self, integration_app, critical_transaction):
+
+        from api.main import app as _app
+        _app.state.previous_version = "v1"
+        _app.state.active_version = "v2"
+
+        with patch("api.routes.monitoring.log_model_rolled_back"):
+            integration_app.post(
+                "/monitoring/rollback",
+                json={"triggered_by": "int_test_user"}
+            )
+
+        with patch("api.routes.predict.build_features") as mock_build, \
+            patch("api.routes.predict.insert_prediction"), \
+            patch("api.routes.predict.insert_scored_transaction"):
+
+            mock_build.return_value = mock_build_features()
+            data = integration_app.post("/predict", json=critical_transaction).json()
+
+            required_fields = [
+                "transaction_id", "fraud_probability", "is_alert", "risk_tier", 
+                "expected_exposure", "inference_latency", "model_version"
+            ]
+
+            for f in required_fields:
+                assert f in data, f"Field dropped from predict response after rollback : {f}"
+
+
+    def test_fraud_probability_is_stable_after_promote(self, integration_app, critical_transaction):
+        # Caches non-determinitic results
+
+        with patch("api.routes.monitoring.log_model_promoted"):
+            integration_app.post(
+                "/monitoring/promote",
+                json={"version": "v2", "triggered_by": "int_test_user"}
+            )
+
+        with patch("api.routes.predict.build_features") as mock_build, \
+            patch("api.routes.predict.insert_prediction"), \
+            patch("api.routes.predict.insert_scored_transaction"):
+
+            mock_build.return_value = mock_build_features()
+            r1 = integration_app.post("/predict", json=critical_transaction).json()
+            r2 = integration_app.post("/predict", json=critical_transaction).json()
+
+            assert r1["fraud_probability"] == r2["fraud_probability"]
+            assert r1["risk_tier"] == r2["risk_tier"]
+            assert r1["expected_exposure"] == r2["expected_exposure"]
+
+
+    def test_exposure_formula_is_unchanged_after_promote(self, integration_app, critical_transaction):
+        # exp exposure = amount * fraud_prob * weight = 500 * 0.97 * 1.5 = 727.50
+
+        with patch("api.routes.monitoring.log_model_promoted"):
+            integration_app.post(
+                "/monitoring/promote",
+                json={"version": "v2", "triggered_by": "int_test_user"}
+            )
+
+        with patch("api.routes.predict.build_features") as mock_build, \
+            patch("api.routes.predict.insert_prediction"), \
+            patch("api.routes.predict.insert_scored_transaction"):
+
+            mock_build.return_value = mock_build_features()
+            data = integration_app.post("/predict", json=critical_transaction).json()
+
+            expected = round(500 * 0.97 * 1.5, 2)
+            assert abs(data["expected_exposure"] - expected) < 0.01, \
+                f"Exposure formula changed after promote : expected {expected}, got {data['expected_exposure']}"
+
+
+    def test_exposure_formula_is_unchanged_after_rollback(self, integration_app, critical_transaction):
+        # exp exposure = amount * fraud_prob * weight = 500 * 0.97 * 1.5 = 727.50
+
+        with patch("api.routes.monitoring.log_model_rolled_back"):
+            integration_app.post(
+                "/monitoring/rollback",
+                json={"triggered_by": "int_test_user"}
+            )
+
+        with patch("api.routes.predict.build_features") as mock_build, \
+            patch("api.routes.predict.insert_prediction"), \
+            patch("api.routes.predict.insert_scored_transaction"):
+
+            mock_build.return_value = mock_build_features()
+            data = integration_app.post("/predict", json=critical_transaction).json()
+
+            expected = round(500 * 0.97 * 1.5, 2)
+            assert abs(data["expected_exposure"] - expected) < 0.01, \
+                f"Exposure formula changed after promote : expected {expected}, got {data['expected_exposure']}"

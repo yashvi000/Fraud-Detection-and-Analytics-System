@@ -3,6 +3,7 @@ import json
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from fastapi import APIRouter, Request, HTTPException, BackgroundTasks
+from fastapi.responses import JSONResponse
 
 from src.database.db import get_audit_logs, get_predictions_by_version
 from src.monitoring.logger import log_model_promoted, log_model_rolled_back, log_model_switch_failed
@@ -269,10 +270,13 @@ async def trigger_drift_run(request: Request, background_tasks : BackgroundTasks
 
     background_tasks.add_task(_run)
 
-    return {
-        "status" : "accepted",
-        "message" : "Drift detection started in background. Check /monitoring/drift for results."
-    }
+    return JSONResponse(
+        status_code=200,
+        content={
+            "status" : "accepted",
+            "message" : "Drift detection started in background. Check /monitoring/drift for results."
+        }
+    )
 
 
 @router.get("/predictions-by-version")

@@ -375,7 +375,8 @@ def predict_transaction(transaction: TransactionInput, request: Request):
             expected_exposure= exposure,
             is_alert= is_alert,
             inference_latency= latency_ms,
-            shap_explainability= shap_explainability
+            shap_explainability= shap_explainability,
+            model_version= active_version
         )
     
     except Exception as e:

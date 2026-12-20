@@ -9,6 +9,7 @@ import sys
 import uuid
 import json
 import time
+import datetime
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -37,6 +38,8 @@ V1_VAL_START = config["splits"]["v1_val_start"]
 V1_VAL_END = config["splits"]["v1_val_end"]
 V1_TEST_START = config["splits"]["v1_test_start"]
 V1_TEST_END = config["splits"]["v1_test_end"]
+V2_TEST_START = config["splits"]["v2_test_start"]
+V2_TEST_END = config["splits"]["v2_test_end"]
 
 THRESHOLD = config["model"]["threshold"]
 LATENCY_TARGET_MS = config["monitoring"]["latency_target_ms"]
@@ -45,6 +48,7 @@ ERROR_OPTIONS = config["dashboard"]["error_options"]
 
 METRICS_DIR = PROJECT_ROOT / config["artifacts"].get("model_dir", "models/artifacts")
 VERSION_SPECS = config["model"]["versions"]
+SESSION_EXPIRY_MIN = config["dashboard"]["session_expiry_min"]
 
 # Loading from .env
 API_HOST = os.getenv("API_HOST", "localhost")
@@ -80,7 +84,9 @@ def fetch_monitoring_status() -> dict:
 
     try:
         response = requests.get(f"{API_URL}/monitoring/status", headers=HEADERS, timeout=5)
-        return response.json()
+        if response.status_code == 200:
+            return response.json()
+        return {}
     except Exception:
         return {}
 
@@ -91,7 +97,9 @@ def fetch_monitoring_drift() -> dict:
 
     try:
         response = requests.get(f"{API_URL}/monitoring/drift", headers=HEADERS, timeout=5)
-        return response.json()
+        if response.status_code == 200:
+            return response.json()
+        return {}
     except Exception:
         return {}
 
@@ -102,7 +110,10 @@ def fetch_audit_logs(limit : int = 50) -> list:
 
     try:
         response = requests.get(f"{API_URL}/monitoring/audit-logs?limit={limit}", headers=HEADERS, timeout=5)
-        return response.json() if isinstance(response.json(), list) else []
+        if response.status_code == 200:
+            data = response.json()
+            return data if isinstance(data, list) else []
+        return []
     except Exception:
         return []
 
@@ -113,7 +124,10 @@ def fetch_predictions_by_version() -> list:
 
     try:
         response = requests.get(f"{API_URL}/monitoring/predictions-by-version", headers=HEADERS, timeout=5)
-        return response.json() if isinstance(response.json(), list) else []
+        if response.status_code == 200:
+            data = response.json()
+            return data if isinstance(data, list) else []
+        return []
     except Exception:
         return []
 
@@ -532,6 +546,8 @@ elif page == "Score Transactions":
     state_cities = load_cities_by_states()
     MCC_CODES = load_mcc_codes()
 
+    min_year = V1_TEST_START if _active_version == "v1" else V2_TEST_START
+
     valid_cities = []
     pre_col1, pre_col2, pre_col3 = st.columns(3)
 
@@ -539,9 +555,10 @@ elif page == "Score Transactions":
 
         timestamp = st.text_input(
             "Timestamp (YYYY-MM-DD HH:MM:SS)",
-            value= "2013-06-15 14:23:00",
-            help= "Use a date within 2013-2014 for V1 model accuracy"
+            value= f"{min_year}-06-15 14:23:00",
+            help= f"Use a date within {min_year}-{V2_TEST_END} for model accuracy"
         )
+        st.caption(f"Allowed transaction years : {min_year}-{V2_TEST_END}")
 
 
     try:
@@ -659,6 +676,22 @@ elif page == "Score Transactions":
         )
     
     if submitted:
+        try:
+            parsed_ts = datetime.datetime.strptime(
+                timestamp, "%Y-%m-%d %H:%M:%S"
+            )
+
+            if not min_year <= parsed_ts.year <= V2_TEST_END:
+                st.error(
+                    f"Timestamp must be between {min_year} and {V2_TEST_END} "
+                    f"for active model version {_active_version.upper()}."
+                )
+                st.stop()
+
+        except ValueError:
+            st.error("Invalid timestamp format. Use YYYY-MM-DD HH:MM:SS.")
+            st.stop()
+
         payload = {
             "transaction_id" : transaction_id,
             "user_id" : int(user_id),
@@ -679,7 +712,7 @@ elif page == "Score Transactions":
                     f"{API_URL}/predict",
                     json=payload, 
                     headers=HEADERS,
-                    timeout=10
+                    timeout=60
                 )
 
                 if response.status_code == 200:
@@ -694,7 +727,9 @@ elif page == "Score Transactions":
                     col3.metric("Expected Exposure", f"${result['expected_exposure']:,.2f}")
                     col4.metric("Is Alert", "YES" if result["is_alert"] else "NO")
 
-                    st.metric("Inference Latency", f"{result['inference_latency']} ms")
+                    col5, col6 = st.columns(2)
+                    col5.metric("Inference Latency", f"{result['inference_latency']} ms")
+                    col6.metric("Model Version", result.get("model_version", "-").upper())
 
                     if result.get("shap_explainability"):
                         st.divider()
@@ -767,7 +802,11 @@ elif page == "Monitoring":
     drift_col1, drift_col2 = st.columns([3, 1])
 
     with drift_col1:
-        if drift:
+        if not drift:
+            st.info("No drift data available | run a drift check or restart API")
+        elif "drift_detected" not in drift:
+            st.warning("Drift data unavailable - unexpected API response")
+        else:
             drift_detected = drift.get("drift_detected", False)
             drift_share = drift.get("drift_share")
             n_drifted = drift.get("n_drifted")
@@ -800,8 +839,8 @@ elif page == "Monitoring":
                 st.markdown("**Drifted Features**")
                 st.write(", ".join(drifted_features))
         
-        else:
-            st.info("Drift summary unavailable | API unreachable")
+            elif drift_share is None:
+                st.info("No drift detection run yet. Click Run Drift Check to generate a report")
 
 
     with drift_col2:
@@ -939,10 +978,32 @@ elif page == "Promotion Controls":
         st.session_state.user_failed_attempts = 0
     if "user_lockout_until" not in st.session_state:
         st.session_state.user_lockout_until = 0.0   # timestamp of lockout expiry
+    if "user_login_time" not in st.session_state:
+        st.session_state.user_login_time = 0.0
+    if "_session_expired" not in st.session_state:
+        st.session_state["_session_expired"] = False
+
+    if st.session_state.user_authenticated:
+        _session_age = time.time() - st.session_state.user_login_time
+        
+        if _session_age > SESSION_EXPIRY_MIN * 60:
+            st.session_state.user_authenticated = False
+            st.session_state.user_username = ""
+            st.session_state.user_login_time = 0.0
+            st.session_state["_session_expired"] = True
+            st.session_state["login_name_input"] = ""
+            st.session_state["login_pwd_input"] = ""
+            st.rerun()
 
     if not st.session_state.user_authenticated:
         st.subheader("Authorized Access Only")
         st.caption("This page is restricted. Enter your credentials to continue")
+
+        if st.session_state.pop("_session_expired", False):
+            st.warning(
+                f"Session expired after {SESSION_EXPIRY_MIN} minutes of inactivity. "
+                f"Please log in again."
+            )
 
         now = time.time()
         locked = st.session_state.user_lockout_until > now
@@ -980,6 +1041,7 @@ elif page == "Promotion Controls":
                 st.session_state.user_username = login_name.strip()
                 st.session_state.user_failed_attempts = 0
                 st.session_state.user_lockout_until = 0.0
+                st.session_state.user_login_time = time.time()
                 st.rerun()
 
             else:   # wrong password
@@ -996,19 +1058,25 @@ elif page == "Promotion Controls":
         st.stop()
 
     triggered_by = st.session_state.user_username
-    auth_col1, auth_col2 = st.columns([3, 1])
+    auth_col1, auth_col2, auth_col3 = st.columns([3, 1, 1])
 
     with auth_col1:
         st.success(f"Authenticated as **{triggered_by}**")
-    
+
     with auth_col2:
+        _remaining_session = SESSION_EXPIRY_MIN * 60 - (time.time() - st.session_state.user_login_time)
+        _remaining_min = max(0, int(_remaining_session // 60))
+        _remaining_sec = max(0, int(_remaining_session % 60))
+        st.caption(f"Session expires in {_remaining_min}m {_remaining_sec}s")
+
+    with auth_col3:
         if st.button("Logout", use_container_width=True):
             st.session_state.user_authenticated = False
             st.session_state.user_username = ""
-
-            for _key in ["login_name_input", "login_pwd_input"]:
-                if _key in st.session_state:
-                    del st.session_state[_key]
+            st.session_state.user_login_time = 0.0
+            st.session_state["_session_expired"] = False
+            st.session_state["login_name_input"] = ""
+            st.session_state["login_pwd_input"] = ""
             st.rerun()
 
     st.divider()
@@ -1170,7 +1238,10 @@ elif page == "Promotion Controls":
         st.dataframe(df_audit, use_container_width=True, height=400)
         st.caption(f"Showing {len(df_audit)} most recent audit entries")
     else:
-        st.info("No audit log entries found")
+        if fetch_monitoring_status():
+            st.info("No audit log entries found")
+        else:
+            st.error("API unreachable | Audit logs unavailable")
 
 
 # Auto-Refresh

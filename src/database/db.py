@@ -254,7 +254,7 @@ def get_audit_logs(limit: int = 50) -> list[dict]:
     with engine.connect() as conn:
         rows = conn.execute(
             text("""
-                SELECT id, event_type, details, created_at
+                SELECT log_id, event_type, event_timestamp, details
                 FROM audit_logs
                 WHERE event_type IN (
                     'model_promoted', 
@@ -263,7 +263,7 @@ def get_audit_logs(limit: int = 50) -> list[dict]:
                     'drift_detected',
                     'drift_report_generated'
                 )
-                ORDER BY created_at DESC
+                ORDER BY event_timestamp DESC
                 LIMIT :limit
             """),
             {"limit": limit}

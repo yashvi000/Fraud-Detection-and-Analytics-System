@@ -51,7 +51,7 @@ jobs:
 
 
       - name: Run Unit Tests
-        run: python -m pytest tests/test_features.py tests/test_models.py tests/test_scoring.py -v
+        run: python -m pytest tests/test_features.py tests/test_models.py tests/test_scoring.py tests/test_monitoring.py -v
 
         env:
           DB_USER: ${{ secrets.DB_USER }}

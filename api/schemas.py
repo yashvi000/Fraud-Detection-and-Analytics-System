@@ -1,7 +1,22 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from datetime import datetime
 from typing import Optional, Literal
 from enum import Enum
+import yaml
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+# Loading paths and config
+CONFIG_PATH = PROJECT_ROOT / "config" / "config.yaml"
+
+with open(CONFIG_PATH, "r") as f:
+    config = yaml.safe_load(f)
+
+V1_TEST_START = config["splits"]["v1_test_start"]
+V2_TEST_END = config["splits"]["v2_test_end"]
 
 class RiskTier(str, Enum):
     minimal = "minimal"
@@ -26,6 +41,13 @@ class TransactionInput(BaseModel):
     mcc : int = Field(..., ge=1000, le=9999, description="4-digit merchant category code")
     errors : Optional[str] = Field(default="None", max_length=200)
 
+    @field_validator("timestamp")
+    @classmethod
+    def validate_timestamp(cls, value: datetime) -> datetime:
+        if not V1_TEST_START <= value.year <= V2_TEST_END:
+            raise ValueError(f"Timestamp year must be between {V1_TEST_START} and {V2_TEST_END}")
+        return value
+
 
 class PredictionOutput(BaseModel):
     # Output schema for POST /predict
@@ -38,6 +60,7 @@ class PredictionOutput(BaseModel):
     is_alert : bool
     inference_latency : float
     shap_explainability : Optional[dict] = None
+    model_version : str
 
 
 class AlertRecord(BaseModel):
