@@ -219,7 +219,7 @@ model:
     lgbm_weight: 1.0
     iso_weight: 0.0
   threshold: 0.6
-  v2_threshold: 0.12
+  v2_threshold: 0.26
   v3_threshold: 0.26
   v4_threshold: 0.1
   v5_threshold: 0.1
@@ -232,10 +232,10 @@ risk:
     high: 0.44
     critical: 0.6
   v2_thresholds:
-    low: 0.002
-    medium: 0.007
-    high: 0.017
-    critical: 0.12
+    low: 0.02
+    medium: 0.049
+    high: 0.082
+    critical: 0.26
   v3_thresholds:
     low: 0.12
     medium: 0.284
@@ -294,7 +294,7 @@ dashboard:
   - Bad Card Number
   - Bad PIN
 monitoring:
-  latency_target_ms: 200
+  latency_target_ms: 20000
   drift_reference_path: data/features/train_features.parquet
   drift_report_path: dashboard/drift_report.html
   drift_sample_size: 20000
@@ -304,3 +304,6 @@ api:
 mlflow:
   experiment_name: FraudOps-model-version
   tracking_uri: mlruns
+  evaluation_runs:
+    v1: v1_evaluation_post_chip
+    v2: v2_evaluation

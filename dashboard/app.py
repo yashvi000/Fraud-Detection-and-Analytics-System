@@ -1,5 +1,6 @@
 import streamlit as st
 import streamlit.components.v1 as comp
+from mlflow.tracking import MlflowClient
 import altair as alt
 import requests
 import pandas as pd
@@ -10,6 +11,7 @@ import uuid
 import json
 import time
 import datetime
+import logging
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -50,6 +52,12 @@ METRICS_DIR = PROJECT_ROOT / config["artifacts"].get("model_dir", "models/artifa
 VERSION_SPECS = config["model"]["versions"]
 SESSION_EXPIRY_MIN = config["dashboard"]["session_expiry_min"]
 
+# MLflow connections
+MLFLOW_TRACKING_URI = os.getenv("MLFLOW_TRACKING_URI")
+MLFLOW_EXPERIMENT_NAME = os.getenv("MLFLOW_EXPERIMENT_NAME")
+MLFLOW_EVALUATION_RUNS = config["mlflow"]["evaluation_runs"]
+
+
 # Loading from .env
 API_HOST = os.getenv("API_HOST", "localhost")
 API_PORT = os.getenv("API_PORT", "8000")
@@ -59,6 +67,20 @@ API_KEY = os.getenv("API_KEY", "")
 
 HEADERS = {"X-API-Key": API_KEY}
 
+# Setting up logger
+LOG_DIR = PROJECT_ROOT / "logs"
+LOG_DIR.mkdir(parents=True, exist_ok=True)
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s",
+    datefmt="%d-%m-%Y %H:%M:%S",
+    handlers=[
+        logging.FileHandler(LOG_DIR / "app.log"),
+        logging.StreamHandler()
+    ]
+)
+logger = logging.getLogger(__name__)
 
 # Getting API responses
 @st.cache_data(ttl=60)
@@ -141,6 +163,88 @@ def load_version_metrics(version : str) -> dict:
         return {}
     with open(path, "r") as f:
         return json.load(f)
+
+
+# Loads V1 vs V2 evaluation metrics from MLflow experiments
+@st.cache_data(ttl=300)
+def load_mlflow_eval_metrics(version: str) -> dict:
+
+    run_name = MLFLOW_EVALUATION_RUNS.get(version)
+
+    if not MLFLOW_TRACKING_URI or not MLFLOW_EXPERIMENT_NAME or not run_name:
+        return {}
+
+    try:
+        client = MlflowClient(tracking_uri=MLFLOW_TRACKING_URI)
+        experiment = client.get_experiment_by_name(MLFLOW_EXPERIMENT_NAME)
+
+        if experiment is None:
+            return {}
+
+        safe_run_name = run_name.replace("\\", "\\\\").replace("'", "\\'")
+        runs = client.search_runs(
+            experiment_ids=[experiment.experiment_id],
+            filter_string=f"tags.mlflow.runName = '{safe_run_name}'",
+            order_by=["attributes.start_time DESC"],
+            max_results=20
+        )
+
+        evaluation_run = next(
+            (run for run in runs if run.info.status == "FINISHED"),
+            None
+        )
+
+        if evaluation_run is None:
+            return {}
+        
+        logged_metrics = evaluation_run.data.metrics
+        metrics_aliases = {
+            "pr_auc": ("test_pr_auc", "post_chip_test_pr_auc", "pr_auc"),
+            "roc_auc": ("test_roc_auc", "post_chip_test_roc_auc", "roc_auc"),
+            "recall": ("test_recall", "post_chip_test_recall", "recall"),
+            "fpr": ("test_fpr", "post_chip_test_fpr", "fpr"),
+            "fraud_caught": ("test_fraud_caught", "fraud_caught"),
+            "false_alarm": ("test_false_alarms", "false_alarms"),
+            "fn_loss_usd": ("test_fn_loss", "fn_loss"),
+            "fp_loss_usd": ("test_fp_loss", "fp_loss"),
+            "total_loss_usd": ("test_total_loss", "total_loss")
+        }
+
+        normalized_metrics = {}
+
+        for dashboard_key, possible_keys in metrics_aliases.items():
+            for metric_key in possible_keys:
+                if metric_key in logged_metrics:
+                    normalized_metrics[dashboard_key] = logged_metrics[metric_key]
+                    break
+
+        if not normalized_metrics:
+            return {}
+
+        normalized_metrics["_mlflow_run_id"] = evaluation_run.info.run_id
+        normalized_metrics["_mlflow_run_name"] = run_name
+        normalized_metrics["_mlflow_experiment"] = MLFLOW_EXPERIMENT_NAME
+        
+        return normalized_metrics
+
+    except Exception:
+        logger.exception(f"Unable to fetch MLflow evaluation metrics for {version}")
+        return {}
+
+
+# Uses MLflow for full-data V1, V2 evaluation and JSON for notebook V3, V4, V5 comparisons
+@st.cache_data(ttl=300)
+def load_comparison_metrics(version: str) -> tuple[dict, str]:
+
+    if version in MLFLOW_EVALUATION_RUNS:
+        data = load_mlflow_eval_metrics(version)
+        source = f"MLflow run : {MLFLOW_EVALUATION_RUNS.get(version, '-')}"
+        return data, source
+    
+    data = load_version_metrics(version)
+    metric_data, metric_block = metrics_block(version, data)
+    source = f"JSON : {metric_block}" if metric_data else "JSON metrics unavailable"
+    return metric_data, source
 
 
 # Finds challenger version fron JSON
@@ -888,16 +992,15 @@ elif page == "Monitoring":
     st.subheader(f"{active_version.upper()} (Active) vs Challenger : Post-Chip Test Set")
 
     challenger_version = find_challenger_version()
-    active_data = load_version_metrics(active_version)
-    active_m, active_block = metrics_block(active_version, active_data)
+    active_m, active_source = load_comparison_metrics(active_version)
 
     if challenger_version:
-        challenger_data = load_version_metrics(challenger_version)
-        challenger_m, challenger_block = metrics_block(challenger_version, challenger_data)
+        challenger_m, challenger_source = load_comparison_metrics(challenger_version)
         challenger_label = f"{challenger_version.upper()} (Challenger)"
 
     else:
         challenger_m = {}
+        challenger_source = "No Challenger"
         challenger_label = "No Challenger"
 
     if active_m:
@@ -938,7 +1041,18 @@ elif page == "Monitoring":
         df_comparison = pd.DataFrame(rows).set_index("Metric")
         st.dataframe(df_comparison, use_container_width=True)
 
-        # Savings with challenger
+        logger.info(
+            f"{active_version.upper()} source : {active_source} | "
+            f"{challenger_version.upper() if challenger_version else 'Challenger'} source : {challenger_source}"
+        )
+
+        if active_m.get("_mlflow_run_id"):
+            logger.info(f"{active_version.upper()} MLflow Run ID : {active_m['_mlflow_run_id']}")
+        
+        if challenger_m.get("_mlflow_run_id"):
+            logger.info(f"{challenger_version.upper()} MLflow Run ID : {challenger_m['_mlflow_run_id']}")
+
+        # Savings and fraud caught with challenger
         if challenger_m:
             active_loss = active_m.get("total_loss_usd", 0) or 0
             challenger_loss = challenger_m.get("total_loss_usd", 0) or 0
@@ -946,19 +1060,39 @@ elif page == "Monitoring":
             if active_loss and challenger_loss:
                 savings = active_loss - challenger_loss
 
-                if savings > 0:
+                if savings >= 0:
                     st.success(
                         f"{challenger_label} saves **${savings:,.2f}** vs "
                         f"{active_version.upper()} on total loss if promoted"
                     )
                 else:
                     st.warning(
-                        f"{challenger_label} total loss is **${abs(savings):,.2f}** "
+                        f"{challenger_label} total loss is **${abs(savings):,.2f}**, "
+                        f"worse than {active_version.upper()}"
+                    )
+
+            active_fraud_caught = active_m.get("fraud_caught", 0) or 0
+            challenger_fraud_caught = challenger_m.get("fraud_caught", 0) or 0
+            
+            if active_fraud_caught and challenger_fraud_caught:
+                gap = int(challenger_fraud_caught - active_fraud_caught)
+
+                if gap >= 0:
+                    st.success(
+                        f"{challenger_label} catches **{gap:,}** more frauds than "
+                        f"{active_version.upper()} if promoted"
+                    )
+                else:
+                    st.warning(
+                        f"{challenger_label} catches **{challenger_fraud_caught:,}** frauds, "
                         f"worse than {active_version.upper()}"
                     )
 
     else:
-        st.info("Active version metrics not found")
+        if active_version in MLFLOW_EVALUATION_RUNS:
+            st.warning(f"Could not load {active_version.upper()} evaluation metrics from MLflow")
+        else:
+            st.info("Active version metrics not found")
     st.divider()
 
 
