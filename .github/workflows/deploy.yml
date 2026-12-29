@@ -40,8 +40,29 @@ jobs:
 
             gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/lgbm_v1.pkl models/artifacts/lgbm_v1.pkl
             gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/iso_v1.pkl models/artifacts/iso_v1.pkl
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/lgbm_v2.pkl models/artifacts/lgbm_v2.pkl
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/iso_v2.pkl models/artifacts/iso_v2.pkl
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/catb_v3.pkl models/artifacts/catb_v3.pkl
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/iso_v3.pkl models/artifacts/iso_v3.pkl
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/lgbm_v4.pkl models/artifacts/lgbm_v4.pkl
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/iso_v4.pkl models/artifacts/iso_v4.pkl
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/lgbm_v5.pkl models/artifacts/lgbm_v5.pkl
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/iso_v5.pkl models/artifacts/iso_v5.pkl
+
             gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/mcc_encoding.pkl models/artifacts/mcc_encoding.pkl
             gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/cold_start_fill_values.pkl models/artifacts/cold_start_fill_values.pkl
+
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/v1_metrics.json models/artifacts/v1_metrics.json
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/v2_metrics.json models/artifacts/v2_metrics.json
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/v3_metrics.json models/artifacts/v3_metrics.json
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/v4_metrics.json models/artifacts/v4_metrics.json
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/v5_metrics.json models/artifacts/v5_metrics.json
+
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/shap_global_importance.png dashboard/shap_global_importance.png
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/shap_global_v2.png dashboard/shap_global_v2.png
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/shap_global_v3.png dashboard/shap_global_v3.png
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/shap_global_v4.png dashboard/shap_global_v4.png
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/shap_global_v5.png dashboard/shap_global_v5.png
             
             echo "$(date) Model artifacts downloaded"
             
@@ -58,7 +79,7 @@ jobs:
                 break
               fi
 
-              if [ $i -eq 10 ]; then
+              if [ $count -eq 10 ]; then
                 echo "$(date) FastAPI failed health check"
                 docker compose ps
                 exit 1
