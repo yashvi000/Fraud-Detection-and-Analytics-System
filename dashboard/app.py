@@ -960,7 +960,7 @@ elif page == "Monitoring":
                         timeout=10
                     )
 
-                    if resp.status_code == 202:
+                    if resp.status_code in (202, 200):
                         st.success("Drift check running in background")
                         fetch_monitoring_drift.clear()
                         fetch_audit_logs.clear()
