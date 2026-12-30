@@ -37,6 +37,9 @@ jobs:
 
             echo "$(date) Downloading model artifacts from GCS"
             mkdir -p models/artifacts
+            mkdir -p dashboard
+
+            gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/mlflow.db mlflow.db
 
             gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/artifacts/lgbm_v1.pkl models/artifacts/lgbm_v1.pkl
             gcloud storage cp gs://${{ secrets.GCP_BUCKET_NAME }}/models/artifacts/iso_v1.pkl models/artifacts/iso_v1.pkl

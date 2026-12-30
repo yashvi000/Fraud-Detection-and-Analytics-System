@@ -86,7 +86,7 @@ logger = logging.getLogger(__name__)
 @st.cache_data(ttl=60)
 def fetch_metrics() -> dict:
     try:
-        response = requests.get(f"{API_URL}/metrics", headers=HEADERS, timeout=5)
+        response = requests.get(f"{API_URL}/metrics", headers=HEADERS, timeout=30)
         return response.json()
     except Exception:
         return {}
@@ -94,7 +94,7 @@ def fetch_metrics() -> dict:
 @st.cache_data(ttl=60)
 def fetch_alerts(limit: int = 50) -> list:
     try:
-        response = requests.get(f"{API_URL}/alerts?limit={limit}", headers=HEADERS, timeout=5)
+        response = requests.get(f"{API_URL}/alerts?limit={limit}", headers=HEADERS, timeout=30)
         return response.json().get("alerts", [])
     except Exception:
         return []
@@ -105,7 +105,7 @@ def fetch_alerts(limit: int = 50) -> list:
 def fetch_monitoring_status() -> dict:
 
     try:
-        response = requests.get(f"{API_URL}/monitoring/status", headers=HEADERS, timeout=5)
+        response = requests.get(f"{API_URL}/monitoring/status", headers=HEADERS, timeout=30)
         if response.status_code == 200:
             return response.json()
         return {}
@@ -118,7 +118,7 @@ def fetch_monitoring_status() -> dict:
 def fetch_monitoring_drift() -> dict:
 
     try:
-        response = requests.get(f"{API_URL}/monitoring/drift", headers=HEADERS, timeout=5)
+        response = requests.get(f"{API_URL}/monitoring/drift", headers=HEADERS, timeout=30)
         if response.status_code == 200:
             return response.json()
         return {}
@@ -131,7 +131,7 @@ def fetch_monitoring_drift() -> dict:
 def fetch_audit_logs(limit : int = 50) -> list:
 
     try:
-        response = requests.get(f"{API_URL}/monitoring/audit-logs?limit={limit}", headers=HEADERS, timeout=5)
+        response = requests.get(f"{API_URL}/monitoring/audit-logs?limit={limit}", headers=HEADERS, timeout=30)
         if response.status_code == 200:
             data = response.json()
             return data if isinstance(data, list) else []
@@ -145,7 +145,7 @@ def fetch_audit_logs(limit : int = 50) -> list:
 def fetch_predictions_by_version() -> list:
 
     try:
-        response = requests.get(f"{API_URL}/monitoring/predictions-by-version", headers=HEADERS, timeout=5)
+        response = requests.get(f"{API_URL}/monitoring/predictions-by-version", headers=HEADERS, timeout=30)
         if response.status_code == 200:
             data = response.json()
             return data if isinstance(data, list) else []
@@ -957,7 +957,7 @@ elif page == "Monitoring":
                     resp = requests.post(
                         f"{API_URL}/monitoring/drift/run", 
                         headers=HEADERS,
-                        timeout=10
+                        timeout=30
                     )
 
                     if resp.status_code in (202, 200):
@@ -1265,7 +1265,7 @@ elif page == "Promotion Controls":
                             "triggered_by" : triggered_by.strip()
                         },
                         headers=HEADERS,
-                        timeout=10
+                        timeout=30
                     )
 
                     if resp.status_code == 200:
@@ -1306,7 +1306,7 @@ elif page == "Promotion Controls":
                             "triggered_by" : triggered_by.strip()
                         }, 
                         headers=HEADERS,
-                        timeout=10
+                        timeout=30
                     )
 
                     if resp.status_code == 200:
