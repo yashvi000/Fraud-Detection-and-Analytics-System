@@ -86,7 +86,7 @@ logger = logging.getLogger(__name__)
 @st.cache_data(ttl=60)
 def fetch_metrics() -> dict:
     try:
-        response = requests.get(f"{API_URL}/metrics", headers=HEADERS, timeout=30)
+        response = requests.get(f"{API_URL}/metrics", headers=HEADERS, timeout=60)
         return response.json()
     except Exception:
         return {}
