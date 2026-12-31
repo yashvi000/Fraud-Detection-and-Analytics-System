@@ -49,7 +49,7 @@ services:
     restart: unless-stopped
 
   mlflow:
-    image: ghcr.io/mlflow/mlflow:latest
+    image: ghcr.io/mlflow/mlflow:v3.12.0
     container_name: fraud_mlflow
     volumes:
       - ./mlflow.db:/app/mlflow.db
@@ -62,7 +62,6 @@ services:
       --default-artifact-root /app/mlruns
       --host 0.0.0.0
       --port 5000
-      --host-allowlist mlflow,localhost,127.0.0.1
     restart: unless-stopped
 
   dashboard:
@@ -75,8 +74,10 @@ services:
     environment:
       DB_HOST: postgres
       API_HOST: fraud_api
-      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_TRACKING_URI: sqlite:////app/mlflow.db
       MLFLOW_EXPERIMENT_NAME: fraud-detection
+    volumes:
+      - ./mlflow.db:/app/mlflow.db
     ports:
       - "8501:8501"
     depends_on:
