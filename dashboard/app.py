@@ -1067,7 +1067,7 @@ elif page == "Monitoring":
                     )
                 else:
                     st.warning(
-                        f"{challenger_label} total loss is **${abs(savings):,.2f}**, "
+                        f"{challenger_label} total loss is **${abs(savings):,.2f}** "
                         f"worse than {active_version.upper()}"
                     )
 
