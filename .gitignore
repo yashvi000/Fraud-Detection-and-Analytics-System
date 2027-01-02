@@ -17,4 +17,3 @@ notebooks/catboost_info
 .vscode
 dashboard/drift_report.html
 mlruns/
-docs/images/*
